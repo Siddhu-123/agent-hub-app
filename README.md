@@ -1,203 +1,102 @@
 # Agent Hub for macOS
 
-Agent Hub is a native macOS menu bar and window application with an accompanying command-line interface (`agenthubctl`). It orchestrates AI coding assistants—including Claude Code, Codex, Antigravity, and OpenCode—into a unified workflow:
+> A native macOS menu bar app and CLI that orchestrates Claude Code, Codex, Antigravity and OpenCode into one session and worker-job workflow.
 
-- **Main Sessions**: Interactive, conversational sessions with frontier models (e.g. Claude Opus, Codex GPT-6) for high-level reasoning and architectural direction.
-- **Worker Jobs**: Bounded, scoped delegation of routine tasks to smaller, faster, or alternative models, validated with hermetic test verification gates and git worktree isolation.
-- **Usage-Aware Policy**: Real-time rate limit tracking across multiple quota windows (5h, 7d) with automatic throttling, multi-session management, and seamless handoffs before quota is exhausted.
+![Swift](https://img.shields.io/badge/Swift-F05138?logo=swift&logoColor=white) ![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white) ![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Status](https://img.shields.io/badge/status-paused-lightgrey)
 
-Pure Swift, zero third-party dependencies, Foundation-only core, and unsandboxed to drive developer CLI tools directly.
+## At a glance
+| | |
+|---|---|
+| **What** | Menu bar app + `agenthubctl` for multi-harness AI sessions, scoped worker jobs and quota-aware handoffs |
+| **Stack** | Swift 5.10, SwiftUI, Foundation; no third-party dependencies |
+| **Status** | Paused (no longer in my daily workflow) |
+| **Run it** | `sh scripts/build-app.sh`, then open `build/Agent Hub.app` |
 
----
+## Features
+- Interactive main sessions with Claude Code, Codex, Antigravity and OpenCode, with automatic handoff when quota runs low.
+- Bounded worker jobs: explicit `allowedFiles`, an argv acceptance check, `flock` on the checkout and optional git worktree isolation.
+- Usage-aware policy across 5-hour and 7-day windows, with cooldown after limit errors and editable thresholds in Settings.
+- Masked offload pipeline for heavy project work on free models: broker mask, fail-closed scan, sandboxed work, decode and normal gate.
+- Live feed with session/request files, app heartbeat, permission answers from the UI and an Activity tab with filters and stats.
+- SwiftUI views for Dashboard, Live, Sessions, Jobs, Tree, Models, Harnesses and Settings.
+- `agenthubctl` commands for status, delegate, monitor, stats, send, handoff, models, sessions, tick, cancel and hook install/uninstall.
+- Build script for an ad-hoc or Developer ID signed app bundle, with an optional UDZO `.dmg`.
 
-## Requirements
+## Progress
+| Area / Feature | Status | Notes |
+|---|---|---|
+| SwiftUI app shell, menu bar and main views | ✅ Done | Dashboard, Live, Sessions, Jobs, Tree, Models, Harnesses, Settings |
+| Four-harness hooks and live feed | ✅ Done | One `agenthubctl hook` handler; Notch-compatible JSON files |
+| Usage bands, session caps and handoffs | ✅ Done | Thresholds and main model order editable in the UI |
+| Worker gates, sandbox and masked offload | ✅ Done | Regression and end-to-end receipt tests exist |
+| `agenthubctl` CLI | ✅ Done | Includes `--dry-run`, `--wait`, `--split`, `--fanout` and `--offload` |
+| Build, DMG, signing and test scripts | ✅ Done | `build-app.sh`, `test.sh`, `swift.sh`, `smoke-cli.sh` |
+| Coverage beyond the author's own CLI setup | ⏳ Planned | README notes rough edges outside that setup; CLIs are user-supplied |
 
-- **Operating System**: macOS 14.0 (Sonoma) or newer.
-- **Developer Tools**: Xcode 15+ or Command Line Tools (CLT) with Swift 5.10+.
-- **AI Coding CLIs**: Any CLI tools you intend to use:
-  - Claude Code (`claude`)
-  - OpenAI Codex CLI (`codex`)
-  - Antigravity CLI (`agy`)
-  - OpenCode (`opencode`)
+## Quick start
+Prerequisites:
+- macOS 14.0 (Sonoma) or newer.
+- Xcode 15+ or Command Line Tools with Swift 5.10+.
+- The AI coding CLIs you plan to use: `claude`, `codex`, `agy` and/or `opencode`.
 
----
+1. Build the app: `sh scripts/build-app.sh`. Output: `build/Agent Hub.app`.
+2. On first launch, right-click the app in Finder and choose **Open**, or clear quarantine with `xattr -dr com.apple.quarantine "build/Agent Hub.app"`. Then drag it into `/Applications`.
+3. In the app's **Settings** view, click **Install hooks**, **Install status line** and **Install command-line tool**. Hooks register in `~/.claude/settings.json` and `~/.codex/hooks.json`; the CLI tool is linked at `~/.local/bin/agenthubctl`.
+4. Or install from the command line: `"/Applications/Agent Hub.app/Contents/MacOS/agenthubctl" install-hooks --statusline`. Remove them later with `agenthubctl uninstall-hooks`.
+5. Check the setup with `agenthubctl status` and run the tests with `sh scripts/test.sh`.
 
-## Build & Installation
+Optional build variants:
+- `sh scripts/build-app.sh --dmg` creates `build/AgentHub.dmg` with an `/Applications` shortcut.
+- `sh scripts/build-app.sh --identity "Developer ID Application: Your Name (TEAMID)"` signs with a real identity. The `IDENTITY` environment variable works too. The default is ad-hoc signing (`-`).
 
-### Building the Application
-
-Build the release application bundle using the build script:
-
-```bash
-sh scripts/build-app.sh
+## Project structure
+```
+.
+├── Sources/
+│   ├── AgentHub/     # SwiftUI app: menu bar, live feed, tree, jobs, settings
+│   ├── HubCore/      # Engine, policy, runner, sandbox, masking, hooks, live feed
+│   └── agenthubctl/  # CLI entry point and subcommands
+├── Tests/            # HubCore and AgentHub test suites
+├── docs/             # Agent guide, live-feed and tree-view specs
+├── scripts/          # Build, test, Swift wrapper and CLI smoke scripts
+├── Resources/        # Info.plist template for the app bundle
+├── SPEC.md           # Policy, sessions and handoff specification
+├── Package.swift     # Package manifest: macOS 14, Swift 5.10
+└── LICENSE           # MIT license
 ```
 
-This compiles all targets via `scripts/swift.sh build -c release --disable-sandbox` and produces `build/Agent Hub.app`.
+## Tech stack
+- Swift 5.10 with SwiftUI and Foundation only; built with Swift Package Manager.
+- macOS `sandbox-exec` for untrusted workers, `flock` for checkout claims and git worktrees for parallel jobs.
+- `codesign` and `hdiutil` for the app bundle and DMG.
 
-### Building a Distributable Disk Image (DMG)
+## How it works
+Remaining quota `L` (0.0–1.0) is combined across rate-limit windows. A 429 or quota-exceeded response forces a temporary cooldown (`L = 0`).
 
-To package `Agent Hub.app` into a UDZO `.dmg` containing an `/Applications` shortcut:
+| Band | `L` (fraction left) | Main sessions | Workers |
+|---|---|---|---|
+| `healthy` | ≥ `sameHarnessMinLeft` (0.40), or unknown | `maxMainSessions` (2) | allowed (shared `maxJobs` = 4) |
+| `reduced` | 0.30–0.40 | `maxMainSessions` | 1, if `L ≥ workerMinLeft` (0.15); never for its own main model |
+| `single` | 0.15–0.30 | 1; extra sessions move to another harness | none |
+| `wrapUp` | 0.02–0.15 | 0; finish the step and write a handoff | none |
+| `exhausted` | ≤ 0.02 or cooling after a limit error | 0; automatic handoff | none |
 
-```bash
-sh scripts/build-app.sh --dmg
-```
+Main models are tried in `mainOrder`; thresholds, caps and order are editable in the UI and apply on the next 30-second tick. Model names and intelligence scores in the default config are editable placeholders, not benchmarks.
 
-Output: `build/AgentHub.dmg`.
+Jobs are scoped to 1–24 relative `allowedFiles`. The acceptance command runs without a shell, and a job is verified only when it passes and every change stays inside `allowedFiles`. Untrusted harnesses (`trusted = false`) only receive `generic` jobs in a throwaway `sandbox-exec` stage; if the sandbox is unavailable the job fails instead of running unsandboxed.
 
-### Code Signing
+For `project` implement jobs in `limits.maskedOffloadSizes` (default `hard`), or jobs passed `--offload always`, a trusted broker writes a generic brief, masked files and a local map into a private temp folder. The app fails closed on private paths, emails, key patterns, original values, project names, git branch and personal details; the free worker runs in the sandbox without shell access, then the broker decodes the result and the normal gate runs. `--offload never` skips the pipeline.
 
-By default, the build script signs the bundle ad-hoc (`-`). To sign with a Developer ID or development identity:
+To add a main model, use **Models → Add Main Model...** in the UI (ID, harness, name, intelligence, Main toggle and position in `mainOrder`), or call `ConfigStore.addMainModel(&config, model: ModelEntry(...))` with `isMain: true`.
 
-```bash
-sh scripts/build-app.sh --identity "Developer ID Application: Your Name (TEAMID)"
-```
+## Configuration
+- Data lives in `~/Library/Application Support/AgentHub`; set `AGENT_HUB_HOME` to override it.
+- Events are appended to `<hub home>/logs/events.jsonl`. Run `agenthubctl monitor --follow` for live events and `agenthubctl stats` for counts and timings; both support `--json`. The Activity tab shows the live log, filters and summary stats.
+- Claude usage comes from the status-line hook. Without it Claude shows "Usage unknown" and is treated as healthy; Codex hooks must be approved once inside Codex. If older Python `agent-hub` hooks are installed too, uninstall one set to avoid duplicate messages.
 
-Or provide the environment variable:
+## Testing
+- `sh scripts/test.sh` builds all targets and runs the test suites (Swift Testing). Add a filter argument to run a subset, for example `sh scripts/test.sh PolicyTests`.
+- `sh scripts/smoke-cli.sh` exercises the CLI.
 
-```bash
-IDENTITY="Developer ID Application: Your Name (TEAMID)" sh scripts/build-app.sh
-```
-
-### Running Tests
-
-Run the test suite at any time:
-
-```bash
-sh scripts/test.sh
-```
-
----
-
-## First Open & Gatekeeper
-
-Because locally built or ad-hoc signed apps are quarantined by macOS Gatekeeper:
-
-1. Right-click `build/Agent Hub.app` in Finder, select **Open**, and confirm **Open**.
-2. Or clear the quarantine attribute via Terminal:
-   ```bash
-   xattr -dr com.apple.quarantine "build/Agent Hub.app"
-   ```
-
-Copy or drag `Agent Hub.app` into `/Applications` for regular use.
-
----
-
-## Installing Hooks
-
-Agent Hub hooks monitor CLI activity, record sessions, track token/rate limits, and inject handoff instructions when quota is low.
-
-### Via the GUI
-1. Open the **Settings** view in Agent Hub.
-2. Click **Install hooks** to register hook handlers in `~/.claude/settings.json` and `~/.codex/hooks.json`.
-3. Click **Install status line** to show live quota usage in Claude's statusline.
-4. Click **Install command-line tool** to symlink `agenthubctl` to `~/.local/bin/agenthubctl`.
-
-### Via the Command Line
-```bash
-"/Applications/Agent Hub.app/Contents/MacOS/agenthubctl" install-hooks --statusline
-```
-
-To remove hooks at any time:
-```bash
-agenthubctl uninstall-hooks
-```
-
----
-
-## Policy & Usage Bands
-
-Agent Hub calculates remaining quota `L` (from `0.0` to `1.0`) across all rate-limit windows (e.g. 5-hour and 7-day sliding windows). Limit cooldowns (such as HTTP 429 or quota exceeded responses) temporarily force `L = 0`.
-
-### Policy Bands Table
-
-| Band | `L` (fraction left) | Main sessions on this harness | Workers on this harness |
-|:---|:---|:---:|:---:|
-| **`healthy`** | `≥ sameHarnessMinLeft` (0.40), or unknown | `maxMainSessions` (2) | allowed (shared `maxJobs` = 4) |
-| **`reduced`** | `0.30 – 0.40` | `maxMainSessions` | 1 (if `L ≥ workerMinLeft` 0.15); never for its own main model |
-| **`single`** | `0.15 – 0.30` | 1 (extra sessions move to the next main model on another harness) | none |
-| **`wrapUp`** | `0.02 – 0.15` | 0 — the session is asked to finish its step and write a handoff | none |
-| **`exhausted`** | `≤ 0.02`, or cooling after a limit error | 0 — automatic handoff to the next main model | none |
-
-Main models are tried in `mainOrder` (intelligence hierarchy, e.g. Claude Opus ↔ GPT Sol). All thresholds, caps and the order are editable in **Settings** and **Models**; changes apply on the next 30-second tick.
-
----
-
-## Adding a Main Model (e.g. Gemini 4)
-
-When a new frontier model is available, you can add it as a primary conversational model:
-
-### In the UI
-1. Navigate to the **Models** section in the Agent Hub sidebar.
-2. Click **Add Main Model...**.
-3. Enter model details:
-   - **ID**: `gemini-4-pro`
-   - **Harness**: `antigravity`
-   - **Name**: `Gemini 4 Pro`
-   - **Intelligence**: `99` (scale 0–100)
-   - Enable the **Main** toggle (and optionally **Worker**).
-4. Reorder the model within the **mainOrder** list to define its priority relative to other models (e.g. Claude Opus or GPT-6).
-
-### In Code / Configuration
-Using `HubCore`:
-```swift
-ConfigStore.addMainModel(&config, model: ModelEntry(
-    id: "gemini-4-pro",
-    harness: "antigravity",
-    name: "Gemini 4 Pro",
-    intelligence: 99,
-    isMain: true,
-    isWorker: true
-))
-```
-This adds the model, sets `isMain = true`, and appends it to `mainOrder`. The policy engine will immediately consider it when selecting new sessions or finding handoff targets.
-
----
-
-## Privacy & Isolation Rules
-
-- **Secret Scrubbing**: All prompts, objectives, file paths, and handoff contents pass through `Secrets.assertClean` before being sent to any model or stored.
-- **Privacy Classes**:
-  - `project`: For proprietary project code. Only trusted harnesses (`harness.trusted = true`) ever read the project. Untrusted harnesses take part only through the masked pipeline below.
-  - `generic`: For general algorithmic tasks and non-sensitive logic. Untrusted harnesses may be selected, and absolute file paths are omitted from prompts.
-- **Untrusted harnesses** (`trusted = false`, e.g. OpenCode free models) only receive `generic` jobs. Generic objectives may not contain private paths or emails. The worker runs under `sandbox-exec` in a throwaway `/private/tmp` stage that holds copies of the allowed files only; it cannot read `/Users`, `/Volumes` or temp folders, and only the allowed files are copied back. If the macOS sandbox is unavailable, untrusted jobs fail instead of running unsandboxed.
-- **Masked pipeline** (heavy project work on free models): project `implement` jobs whose size is in `limits.maskedOffloadSizes` (default `hard`), or any job delegated with `--offload always`, run in four steps:
-  1. **Mask**: a trusted tier-3 broker (a trusted worker with intelligence `brokerMinIntelligence`–`brokerMaxIntelligence`, default 55–79, preferring a harness other than the main model's) reads the project and writes a generic `brief.md`, masked copies of the needed files, a local placeholder `map.json` and a self-contained `check.json` into a private `/private/tmp` folder.
-  2. **Scan**: the app fails closed if the brief or files contain a private path, an email, a key pattern, any original value from the map, the project or folder names, the git branch, or the user's name or email.
-  3. **Heavy**: the free worker sees only the brief and the masked files, in the sandbox, without shell access; the masked check then runs in the same sandbox.
-  4. **Decode**: the broker applies the result to the real allowed files, reversing the placeholders, and the normal gate runs.
-  Any failure in mask, scan, or the masked check requeues the job with offload off, so a trusted worker does it instead. `--offload never` keeps a job off the pipeline.
-- **Worker Scoping**:
-  - Worker jobs are restricted to explicit `allowedFiles` (1–24 relative paths). Changing any other file sends the job to **needs review**.
-  - One job edits a project checkout at a time (`flock`). Jobs created with isolation `worktree` run in `~/Library/Application Support/AgentHub/worktrees/<id>` when the checkout is busy; verified worktree jobs are merged from the **Jobs** view.
-  - The acceptance command (`checkArgv`) runs without a shell; a job is **verified** only when it passes and every change is inside `allowedFiles`.
-
----
-
-## Notes
-
-- **Claude usage** comes from the status line hook (Settings → **Install status line**). Without it Claude shows "Usage unknown" and is treated as healthy.
-- **Codex hooks** must be approved once inside Codex after installing (Codex trusts hooks by hash).
-- If the older Python `agent-hub` hooks are also installed, both sets run; uninstall one to avoid duplicate messages.
-- Data lives in `~/Library/Application Support/AgentHub` (`AGENT_HUB_HOME` overrides it).
-
-## Live monitoring
-
-Events are appended to `~/Library/Application Support/AgentHub/logs/events.jsonl`
-(or `$AGENT_HUB_HOME/logs/events.jsonl`). Run `agenthubctl monitor --follow` to
-watch live events and `agenthubctl stats` for counts and timings. Both support
-`--json`. The app's Activity tab shows the live log, filters and summary stats.
-
-## Status and known limitations
-
-- Personal tool, built for one developer's multi-harness workflow; expect rough edges outside that setup.
-- The app is unsandboxed and ad-hoc signed by default, so macOS Gatekeeper asks you to approve the first launch.
-- Usage meters depend on each harness's own hooks or status line; without them a harness is shown as "usage unknown".
-- Model names and intelligence scores in the default config are editable placeholders, not benchmarks.
-
-## Contributing
-
-Issues and pull requests are welcome. Run `sh scripts/test.sh` before sending a change.
-
-## Licence
-
+## License
 [MIT](LICENSE) © 2026 B S Siddhartha.
